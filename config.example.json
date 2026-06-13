@@ -1,0 +1,17 @@
+{
+  "formUrl": "https://docs.google.com/forms/d/e/ID_DEL_FORMULARIO/viewform",
+  "chromePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "chromeProfile": "C:\\Users\\TU_USUARIO\\AppData\\Local\\Google\\Chrome\\User Data",
+  "refreshIntervalMs": 1000,
+  "maxWaitMinutes": 30,
+  "autoShutdownAfterSuccess": true,
+  "shutdownDelaySeconds": 60,
+  "discordWebhookUrl": "https://discord.com/api/webhooks/TU_WEBHOOK_AQUI",
+  "formData": {
+    "numeroCelular": "123456789",
+    "apellidos": "TUS APELLIDOS",
+    "facultad": "TU FACULTAD",
+    "codigoAlumno": "202XXXXXX",
+    "nombres": "TUS NOMBRES"
+  }
+}

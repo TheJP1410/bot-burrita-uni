@@ -1,0 +1,21 @@
+{
+  "name": "bot-uni",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node bot.js",
+    "login": "node bot.js --login",
+    "test-chrome": "node bot.js --test",
+    "test-discord": "node bot.js --test-discord",
+    "setup": "setup-scheduler.bat"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "node-fetch": "^3.3.2",
+    "playwright": "^1.60.0"
+  }
+}
