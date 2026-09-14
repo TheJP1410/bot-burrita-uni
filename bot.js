@@ -53,12 +53,74 @@ function checkBotProfile() {
   const hasSession = fs.existsSync(cookiesFile);
   if (!hasSession) {
     log('⚠️  El perfil del bot NO tiene sesión de Google.');
-    log('   Ejecuta: node bot.js --login');
-    log('   Esto abrirá Chrome para que inicies sesión UNA SOLA VEZ.');
+    log('   Se intentará relogin automático si la sesión está expirada.');
   } else {
     log('✅ Perfil del bot encontrado con sesión existente.');
   }
   return hasSession;
+}
+
+/**
+ * Detecta si Google redirigió a la pantalla de login.
+ * Si es así, notifica por Discord y espera hasta que el usuario
+ * inicie sesión manualmente (máx. 10 minutos).
+ */
+async function waitForLoginIfNeeded(page, context) {
+  const url = page.url();
+  const isLoginPage =
+    url.includes('accounts.google.com') ||
+    url.includes('login.microsoftonline.com') ||
+    url.includes('/ServiceLogin') ||
+    url.includes('signin/oauth');
+
+  if (!isLoginPage) return null; // Todo bien, no hay que loguearse
+
+  log('🔐 Sesión expirada: Google redirigió a login.');
+  log('   Abriendo Chrome visible para que puedas iniciar sesión...');
+
+  // Notificar por Discord
+  await notifyDiscord([
+    '🔐 **SESIÓN EXPIRADA - Acción requerida**',
+    'Google cerró tu sesión universitaria.',
+    '👉 **Abre la laptop y haz login en Chrome** (ya está abierto)',
+    'El bot esperará hasta 10 minutos y luego continuará solo.',
+    `⏰ ${timeStr()}`
+  ].join('\n'));
+
+  // Navegar a accounts.google.com para facilitar el login
+  try {
+    await page.goto('https://accounts.google.com', { timeout: 15000 });
+  } catch { /* ignorar */ }
+
+  log('⏳ Esperando que inicies sesión... (máx. 10 minutos)');
+  log('   El bot continuará automáticamente cuando detecte que ya estás logueado.');
+
+  const maxLoginWaitMs = 10 * 60 * 1000; // 10 minutos
+  const loginStart = Date.now();
+
+  while (Date.now() - loginStart < maxLoginWaitMs) {
+    await page.waitForTimeout(3000);
+    const currentUrl = page.url();
+    const stillOnLogin =
+      currentUrl.includes('accounts.google.com') ||
+      currentUrl.includes('login.microsoftonline.com') ||
+      currentUrl.includes('/ServiceLogin') ||
+      currentUrl.includes('signin/oauth');
+
+    if (!stillOnLogin) {
+      log('✅ Login detectado. Continuando con el formulario...');
+      await notifyDiscord(`✅ **Login exitoso** - Bot retomando...\n⏰ ${timeStr()}`);
+      return true;
+    }
+
+    const elapsed = Math.round((Date.now() - loginStart) / 1000);
+    process.stdout.write(`\r   ⏳ Esperando login... ${elapsed}s / 600s   `);
+  }
+
+  // Timeout de login
+  log('❌ Timeout esperando login. El bot no pudo continuar.');
+  await notifyDiscord(`❌ **Timeout de login** - No se detectó sesión en 10 minutos.\n⏰ ${timeStr()}`);
+  return false; // Falló el login
 }
 
 /** Envía un mensaje a Discord vía webhook */
@@ -125,8 +187,23 @@ async function selectDropdown(page, questionText, optionText) {
   await page.waitForTimeout(500);
 
   // Esperar a que las opciones aparezcan y seleccionar
-  // Usamos :visible porque Google Forms tiene versiones ocultas de las opciones
-  const option = page.locator('div[role="option"]:visible').filter({ hasText: optionText }).first();
+  // Usamos getByRole para evitar strict mode violation con duplicados ocultos de Google Forms
+  const option = page.getByRole('option', { name: optionText, exact: true });
+  await option.waitFor({ state: 'visible', timeout: 5000 });
+  await option.click();
+  await page.waitForTimeout(200);
+}
+
+/**
+ * Selecciona un radio button de Google Forms.
+ * También funciona sin importar la posición de la pregunta.
+ */
+async function selectRadioButton(page, questionText, optionText) {
+  log(`   📝 Seleccionando radio "${questionText}" → "${optionText}"`);
+  const questionBlock = page.locator('div[role="listitem"]')
+    .filter({ hasText: new RegExp(questionText, 'i') });
+
+  const option = questionBlock.getByRole('radio', { name: optionText, exact: true });
   await option.waitFor({ state: 'visible', timeout: 5000 });
   await option.click();
   await page.waitForTimeout(200);
@@ -291,6 +368,22 @@ function sleepPC(delaySec) {
     await page.goto(config.formUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     log('✅ Página cargada.');
 
+    // ---- Verificar sesión: si Google redirigió a login, esperar ----
+    const didRelogin = await waitForLoginIfNeeded(page, context);
+    if (didRelogin === false) {
+      // Login falló por timeout, abortar
+      log('❌ Abortando: no se pudo iniciar sesión en el tiempo límite.');
+      await context.close();
+      if (config.autoShutdownAfterSuccess) sleepPC(config.shutdownDelaySeconds || 60);
+      process.exit(1);
+    }
+    if (didRelogin === true) {
+      // Volver a navegar al formulario después del login
+      log('🌐 Redirigiendo al formulario tras login...');
+      await page.goto(config.formUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      log('✅ Formulario cargado después del login.');
+    }
+
     // ============================================================
     //  FASE 2: Bucle Francotirador - Recargar hasta que abra
     // ============================================================
@@ -385,6 +478,11 @@ function sleepPC(delaySec) {
       }
     } catch (e) {
       // Ignorar si falla
+    }
+
+    // Campo: Sexo (Radio button)
+    if (formData.sexo) {
+      await selectRadioButton(page, 'Sexo', formData.sexo);
     }
 
     // Campo: Número de celular
